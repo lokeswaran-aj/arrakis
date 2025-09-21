@@ -1,0 +1,28 @@
+# Example Terraform variables file for Arrakis GCP deployment
+# Copy this file to terraform.tfvars and customize the values
+
+# Required: Your GCP project ID
+project_id = "your-gcp-project-id"
+
+# Optional: Customize these values as needed
+region = "us-central1"
+zone   = "us-central1-a"
+
+# VM configuration
+vm_name      = "arrakis-sandbox"
+name_suffix  = "vm"
+environment  = "sandbox"
+machine_type = "n1-standard-1"  # Supports nested virtualization
+
+# Disk configuration
+boot_disk_image = "projects/ubuntu-os-cloud/global/images/family/ubuntu-2204-lts"
+boot_disk_size  = 20
+boot_disk_type  = "pd-standard"
+
+# Network configuration
+network_tag = "allow-ingress-ports"
+
+# Access configuration (optional)
+# login_user_groups  = ["user1@example.com", "user2@example.com"]
+# login_admin_groups = ["admin@example.com"]
+# allowed_cidrs      = ["0.0.0.0/0"]  # Restrict this for better security

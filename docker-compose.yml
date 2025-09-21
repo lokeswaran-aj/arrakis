@@ -1,0 +1,21 @@
+version: "3.8"
+
+services:
+  arrakis:
+    build:
+      context: .
+      dockerfile: Dockerfile.arrakis
+    container_name: arrakis-sandbox
+    ports:
+      - "7001:7000" # REST API port
+      - "3000-3100:3000-3100" # Range for VNC port forwarding
+    privileged: true # Required for KVM access
+    volumes:
+      - /dev/kvm:/dev/kvm # Mount KVM device (if available on host)
+      - /var/run/docker.sock:/var/run/docker.sock # Docker socket for nested containers
+    devices:
+      - /dev/kvm:/dev/kvm # Explicitly map KVM device
+    environment:
+      - DISPLAY=:0
+    restart: unless-stopped
+    command: /workspace/start-arrakis.sh

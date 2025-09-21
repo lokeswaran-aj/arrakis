@@ -1,0 +1,111 @@
+# Use Ubuntu 22.04 LTS as base image for better KVM support
+FROM ubuntu:22.04
+
+# Avoid prompts from apt
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install system dependencies first
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    curl \
+    wget \
+    git \
+    make \
+    ca-certificates \
+    gnupg \
+    lsb-release \
+    sudo \
+    default-jdk \
+    qemu-kvm \
+    qemu-system-x86 \
+    libvirt-daemon-system \
+    libvirt-clients \
+    bridge-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Try to install cloud-hypervisor (may not be available in all repos)
+RUN apt-get update && apt-get install -y cloud-hypervisor && rm -rf /var/lib/apt/lists/* || echo "cloud-hypervisor not available in repos, will install from GitHub"
+
+# Install Node.js via NodeSource repository
+RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y nodejs
+
+# Install Go 1.23.6
+RUN curl -LO https://go.dev/dl/go1.23.6.linux-amd64.tar.gz \
+    && tar -C /usr/local -xzf go1.23.6.linux-amd64.tar.gz \
+    && rm go1.23.6.linux-amd64.tar.gz
+
+# Set Go environment variables
+ENV PATH="/usr/local/go/bin:${PATH}"
+ENV GOPATH="/home/arrakis/go"
+ENV GOBIN="/home/arrakis/go/bin"
+ENV GOCACHE="/home/arrakis/.cache/go-build"
+
+# Install Docker
+RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null \
+    && apt-get update \
+    && apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+# Create a working directory
+WORKDIR /workspace
+
+# Create a non-root user for running the application
+RUN useradd -m -s /bin/bash arrakis && \
+    usermod -aG sudo arrakis && \
+    usermod -aG kvm arrakis && \
+    usermod -aG docker arrakis && \
+    echo 'arrakis ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
+
+# Copy the project files
+COPY . /workspace/arrakis/
+RUN chown -R arrakis:arrakis /workspace
+
+# Switch to arrakis user
+USER arrakis
+
+# Create Go directories with proper permissions
+RUN mkdir -p /home/arrakis/go /home/arrakis/.cache/go-build
+
+# Set working directory to the project
+WORKDIR /workspace/arrakis
+
+# Install OpenAPI Generator CLI manually
+RUN sudo npm install -g @openapitools/openapi-generator-cli && \
+    sudo chmod -R 755 /usr/lib/node_modules/@openapitools/openapi-generator-cli && \
+    sudo mkdir -p /usr/lib/node_modules/@openapitools/openapi-generator-cli/versions && \
+    sudo wget -O /usr/lib/node_modules/@openapitools/openapi-generator-cli/versions/7.14.0.jar \
+        https://repo1.maven.org/maven2/org/openapitools/openapi-generator-cli/7.14.0/openapi-generator-cli-7.14.0.jar && \
+    sudo chown -R arrakis:arrakis /usr/lib/node_modules/@openapitools/openapi-generator-cli && \
+    echo '{"generator-cli": {"version": "7.14.0"}}' | sudo tee /workspace/arrakis/openapitools.json
+
+# Install cloud-hypervisor if not available from package manager
+RUN if ! command -v cloud-hypervisor &> /dev/null; then \
+        echo "Installing cloud-hypervisor from GitHub releases..." && \
+        curl -L https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v38.0/cloud-hypervisor-static -o /tmp/cloud-hypervisor && \
+        sudo mv /tmp/cloud-hypervisor /usr/local/bin/cloud-hypervisor && \
+        sudo chmod +x /usr/local/bin/cloud-hypervisor; \
+    fi
+
+# Expose the REST API port
+EXPOSE 7000
+
+# Create a startup script that handles KVM availability
+RUN echo '#!/bin/bash' > /workspace/start-arrakis.sh && \
+    echo 'set -e' >> /workspace/start-arrakis.sh && \
+    echo 'cd /workspace/arrakis' >> /workspace/start-arrakis.sh && \
+    echo 'echo "Checking KVM availability..."' >> /workspace/start-arrakis.sh && \
+    echo 'if [ ! -e /dev/kvm ]; then' >> /workspace/start-arrakis.sh && \
+    echo '  echo "WARNING: /dev/kvm not available. Creating mock device for development..."' >> /workspace/start-arrakis.sh && \
+    echo '  sudo mkdir -p /dev' >> /workspace/start-arrakis.sh && \
+    echo '  sudo mknod /dev/kvm c 10 232 || echo "Could not create /dev/kvm"' >> /workspace/start-arrakis.sh && \
+    echo '  sudo chmod 666 /dev/kvm || echo "Could not set permissions on /dev/kvm"' >> /workspace/start-arrakis.sh && \
+    echo 'fi' >> /workspace/start-arrakis.sh && \
+    echo 'echo "Building Arrakis..."' >> /workspace/start-arrakis.sh && \
+    echo 'make all' >> /workspace/start-arrakis.sh && \
+    echo 'echo "Starting Arrakis REST server on port 7000..."' >> /workspace/start-arrakis.sh && \
+    echo 'sudo ./out/arrakis-restserver' >> /workspace/start-arrakis.sh && \
+    chmod +x /workspace/start-arrakis.sh
+
+# Default command
+CMD ["/workspace/start-arrakis.sh"]
